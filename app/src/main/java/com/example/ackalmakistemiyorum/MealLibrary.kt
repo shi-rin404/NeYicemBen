@@ -33,6 +33,11 @@ fun MealLibrary(database: MealDatabase) {
     var reload by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
+    var selectedTags by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var selectedDifficulties by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var selectedIngredients by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val filters = MealFilters(selectedTags, selectedDifficulties, selectedIngredients)
+    val visibleMeals = remember(meals, filters) { meals.filter(filters::matches) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -102,6 +107,13 @@ fun MealLibrary(database: MealDatabase) {
         }
     ) {
         Scaffold(
+            bottomBar = {
+                if (screen == Screen.LIBRARY) {
+                    SelectionBar(if (loading || loadFailed) 0 else visibleMeals.size) {
+                        visibleMeals.randomOrNull()?.let(::openMeal)
+                    }
+                }
+            },
             topBar = {
                 TopAppBar(
                     title = {
@@ -123,6 +135,11 @@ fun MealLibrary(database: MealDatabase) {
                     },
                     actions = {
                         if (screen == Screen.LIBRARY) {
+                            FilterMenu(meals, filters, enabled = !loading && !loadFailed) { updated ->
+                                selectedTags = ArrayList(updated.tags)
+                                selectedDifficulties = ArrayList(updated.difficulties)
+                                selectedIngredients = ArrayList(updated.ingredients)
+                            }
                             ToolbarAction("+", "Yemek ekle") {
                                 saveError = false
                                 screen = Screen.ADD
@@ -147,7 +164,15 @@ fun MealLibrary(database: MealDatabase) {
                             screen = Screen.ADD
                         }) { Text("İlk yemeğini ekle") }
                     }
-                    else -> MealList(meals, body, ::openMeal)
+                    visibleMeals.isEmpty() -> LibraryMessage(body) {
+                        Text("Filtrelere uygun yemek yok.")
+                        TextButton(onClick = {
+                            selectedTags = arrayListOf()
+                            selectedDifficulties = arrayListOf()
+                            selectedIngredients = arrayListOf()
+                        }) { Text("Filtreleri temizle") }
+                    }
+                    else -> MealList(visibleMeals, body, ::openMeal)
                 }
                 Screen.ADD -> MealForm(body, saving, saveError, ::save)
                 Screen.DETAIL -> {
