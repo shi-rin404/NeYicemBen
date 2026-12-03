@@ -1,19 +1,27 @@
 package com.example.ackalmakistemiyorum.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
+private val BlackColorScheme = darkColorScheme(
     primary = SageLight,
     secondary = OliveLight,
-    tertiary = ClayLight
+    tertiary = ClayLight,
+    background = Color.Black,
+    surface = Color.Black,
+    onBackground = Color(0xFFF0F0F0),
+    onSurface = Color(0xFFF0F0F0),
+    onSurfaceVariant = Color(0xFFC8CAC5),
+    surfaceDim = Color.Black,
+    surfaceBright = Color(0xFF292929),
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF101010),
+    surfaceContainer = Color(0xFF171717),
+    surfaceContainerHigh = Color(0xFF202020),
+    surfaceContainerHighest = Color(0xFF292929)
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -24,23 +32,11 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun AcKalmakIstemiyorumTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    blackTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (blackTheme) BlackColorScheme else LightColorScheme,
         typography = Typography,
         content = content
     )

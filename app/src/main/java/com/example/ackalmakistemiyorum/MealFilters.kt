@@ -79,9 +79,9 @@ internal fun FilterMenu(
                     onClick = { group = null }
                 )
                 val options = when (current) {
-                    FilterGroup.TAGS -> tags.map { it to it }
+                    FilterGroup.TAGS -> (tags + filters.tags).distinct().map { it to it }
                     FilterGroup.DIFFICULTIES -> Difficulty.entries.map { it.name to it.label }
-                    FilterGroup.INGREDIENTS -> ingredients.map { it to it }
+                    FilterGroup.INGREDIENTS -> (ingredients + filters.ingredients).distinct().map { it to it }
                 }
                 val selected = when (current) {
                     FilterGroup.TAGS -> filters.tags

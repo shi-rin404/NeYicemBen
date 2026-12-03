@@ -2,7 +2,9 @@ package com.example.ackalmakistemiyorum
 
 import android.database.SQLException
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -24,7 +27,11 @@ private enum class Screen { LIBRARY, ADD, DETAIL, SETTINGS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MealLibrary(database: MealDatabase) {
+fun MealLibrary(
+    database: MealDatabase,
+    blackTheme: Boolean,
+    onBlackThemeChange: (Boolean) -> Unit
+) {
     var screen by rememberSaveable { mutableStateOf(Screen.LIBRARY) }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
     var meals by remember { mutableStateOf<List<Meal>>(emptyList()) }
@@ -33,6 +40,9 @@ fun MealLibrary(database: MealDatabase) {
     var reload by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf(false) }
+    var deleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf(false) }
     var selectedTags by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var selectedDifficulties by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var selectedIngredients by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -46,6 +56,7 @@ fun MealLibrary(database: MealDatabase) {
         loadFailed = false
         try {
             meals = withContext(Dispatchers.IO) { database.list() }
+            if (meals.none { it.id == deleteId }) deleteId = null
         } catch (_: SQLException) {
             loadFailed = true
         } finally {
@@ -73,6 +84,49 @@ fun MealLibrary(database: MealDatabase) {
                 saving = false
             }
         }
+    }
+
+    val mealToDelete = meals.firstOrNull { it.id == deleteId }
+    if (mealToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { if (!deleting) deleteId = null },
+            title = { Text("Yemeği sil?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("“${mealToDelete.draft.name}” kütüphanenden silinecek.")
+                    if (deleteError) {
+                        Text("Yemek silinemedi. Tekrar dene.", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !deleting, onClick = { deleteId = null }) {
+                    Text("Vazgeç")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleting,
+                    onClick = {
+                        deleting = true
+                        deleteError = false
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { database.delete(mealToDelete.id) }
+                                meals = meals.filterNot { it.id == mealToDelete.id }
+                                deleteId = null
+                            } catch (_: SQLException) {
+                                deleteError = true
+                            } finally {
+                                deleting = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (deleting) "Siliniyor…" else "Sil", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
     }
 
     BackHandler(screen != Screen.LIBRARY && !drawer.isOpen) {
@@ -172,7 +226,10 @@ fun MealLibrary(database: MealDatabase) {
                             selectedIngredients = arrayListOf()
                         }) { Text("Filtreleri temizle") }
                     }
-                    else -> MealList(visibleMeals, body, ::openMeal)
+                    else -> MealList(visibleMeals, body, ::openMeal) { meal ->
+                        deleteError = false
+                        deleteId = meal.id
+                    }
                 }
                 Screen.ADD -> MealForm(body, saving, saveError, ::save)
                 Screen.DETAIL -> {
@@ -183,12 +240,32 @@ fun MealLibrary(database: MealDatabase) {
                         else -> LibraryMessage(body) { Text("Yemek yüklenemedi.") }
                     }
                 }
-                Screen.SETTINGS -> Column(body.padding(24.dp)) {
-                    Text("Veri saklama", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Yemeklerin bu cihazda saklanır. Kütüphaneni internet bağlantısı olmadan kullanabilirsin.",
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                Screen.SETTINGS -> Column(body.verticalScroll(rememberScrollState())) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(
+                                value = blackTheme,
+                                role = Role.Switch,
+                                onValueChange = onBlackThemeChange
+                            )
+                            .padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Siyah tema",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Switch(checked = blackTheme, onCheckedChange = null)
+                    }
+                    HorizontalDivider()
+                    Column(Modifier.padding(24.dp)) {
+                        Text("Veri saklama", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Yemeklerin bu cihazda saklanır. Kütüphaneni internet bağlantısı olmadan kullanabilirsin.",
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
                 }
             }
         }
@@ -218,21 +295,48 @@ private fun LibraryMessage(modifier: Modifier, content: @Composable ColumnScope.
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MealList(meals: List<Meal>, modifier: Modifier, onMealClick: (Meal) -> Unit) {
+private fun MealList(
+    meals: List<Meal>,
+    modifier: Modifier,
+    onMealClick: (Meal) -> Unit,
+    onRequestDelete: (Meal) -> Unit
+) {
     LazyColumn(
         modifier,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(meals, key = Meal::id) { meal ->
-            Card(Modifier.fillMaxWidth().clickable { onMealClick(meal) }) {
-                val draft = meal.draft
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(draft.name, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        (listOf(draft.difficulty.label) + draft.tags).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                Card(
+                    Modifier.fillMaxWidth().combinedClickable(
+                        onClick = { onMealClick(meal) },
+                        onLongClick = { menuOpen = true },
+                        onLongClickLabel = "Yemek menüsünü aç"
+                    )
+                ) {
+                    val draft = meal.draft
+                    Column(
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(draft.name, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            (listOf(draft.difficulty.label) + draft.tags).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Sil") },
+                        onClick = {
+                            menuOpen = false
+                            onRequestDelete(meal)
+                        }
                     )
                 }
             }

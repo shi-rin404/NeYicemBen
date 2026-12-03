@@ -63,6 +63,25 @@ class MealDatabase(context: Context) :
         }
     }
 
+    fun delete(mealId: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("Meals", "id = ?", arrayOf(mealId.toString()))
+            for (kind in Vocabulary.entries) {
+                db.execSQL("""
+                    DELETE FROM ${kind.table}
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM ${kind.link} WHERE ${kind.key} = ${kind.table}.id
+                    )
+                """.trimIndent())
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     private fun linkNames(
         db: SQLiteDatabase, mealId: Long, kind: Vocabulary, names: List<String>
     ) {
