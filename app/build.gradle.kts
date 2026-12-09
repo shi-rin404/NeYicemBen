@@ -10,7 +10,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.ackalmakistemiyorum"
+        applicationId = "com.shirin404.neyiyecegim"
         minSdk = 24
         targetSdk = 37
         versionCode = 1
