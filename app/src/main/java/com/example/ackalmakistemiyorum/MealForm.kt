@@ -19,6 +19,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.compose.ui.unit.dp
 
+private enum class SpeechField { NAME, RECIPE }
+
 @Composable
 internal fun MealForm(
     modifier: Modifier,
@@ -36,6 +38,7 @@ internal fun MealForm(
     val context = LocalContext.current
     val view = LocalView.current
     val speech = remember(context) { TurkishSpeechInput(context) }
+    var speechField by remember { mutableStateOf<SpeechField?>(null) }
     var pendingSpeech by remember { mutableStateOf<(() -> Unit)?>(null) }
     val microphonePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -60,8 +63,9 @@ internal fun MealForm(
         }
     }
 
-    fun requestSpeech(onText: (String) -> Unit) {
+    fun requestSpeech(field: SpeechField, onText: (String) -> Unit) {
         if (speech.listening || pendingSpeech != null || saving) return
+        speechField = field
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -87,16 +91,15 @@ internal fun MealForm(
             isError = nameMissing,
             supportingText = if (nameMissing) ({ Text("Yemek adı zorunlu.") }) else null
         )
-        TextButton(
-            enabled = !saving && pendingSpeech == null,
-            onClick = {
-                if (speech.listening) speech.cancel() else requestSpeech { name = it }
-            }
+        SpeechFieldButton(
+            label = "Yemek adını sesle yaz",
+            listening = speech.listening && speechField == SpeechField.NAME,
+            enabled = !saving && pendingSpeech == null &&
+                (!speech.listening || speechField == SpeechField.NAME),
+            error = speech.error.takeIf { speechField == SpeechField.NAME }
         ) {
-            Text(if (speech.listening) "Dinleniyor… İptal et" else "Yemek adını sesle yaz")
-        }
-        speech.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error)
+            if (speech.listening) speech.cancel()
+            else requestSpeech(SpeechField.NAME) { name = it }
         }
         OutlinedTextField(
             tags, { tags = it }, field,
@@ -127,6 +130,18 @@ internal fun MealForm(
             label = { Text("Tarif") },
             minLines = 3
         )
+        SpeechFieldButton(
+            label = "Tarifi sesle yaz",
+            listening = speech.listening && speechField == SpeechField.RECIPE,
+            enabled = !saving && pendingSpeech == null &&
+                (!speech.listening || speechField == SpeechField.RECIPE),
+            error = speech.error.takeIf { speechField == SpeechField.RECIPE }
+        ) {
+            if (speech.listening) speech.cancel()
+            else requestSpeech(SpeechField.RECIPE) { transcript ->
+                recipe = if (recipe.isBlank()) transcript else "${recipe.trimEnd()}\n$transcript"
+            }
+        }
         if (saveError) {
             Text("Yemek kaydedilemedi. Tekrar dene.", color = MaterialTheme.colorScheme.error)
         }
@@ -147,6 +162,20 @@ internal fun MealForm(
             })
         }
     }
+}
+
+@Composable
+private fun SpeechFieldButton(
+    label: String,
+    listening: Boolean,
+    enabled: Boolean,
+    error: String?,
+    onClick: () -> Unit
+) {
+    TextButton(onClick = onClick, enabled = enabled) {
+        Text(if (listening) "Dinleniyor… İptal et" else label)
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 private fun splitNames(value: String): List<String> =
