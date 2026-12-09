@@ -1,8 +1,6 @@
 package com.example.ackalmakistemiyorum
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -91,29 +89,23 @@ internal fun FilterMenu(
                 if (options.isEmpty()) {
                     Text("Henüz seçenek yok.", Modifier.padding(16.dp))
                 }
-                // DropdownMenu measures its content intrinsically. A fixed-width box gives
-                // the lazy list finite constraints and supplies its intrinsic width.
-                Box(Modifier.width(248.dp).heightIn(max = 248.dp)) {
-                    LazyColumn {
-                        items(options, key = { it.first }) { (key, label) ->
-                            val checked = key in selected
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .toggleable(value = checked, role = Role.Checkbox) { checkedNow ->
-                                        val next = if (checkedNow) selected + key else selected - key
-                                        onChange(when (current) {
-                                            FilterGroup.TAGS -> filters.copy(tags = next)
-                                            FilterGroup.DIFFICULTIES -> filters.copy(difficulties = next)
-                                            FilterGroup.INGREDIENTS -> filters.copy(ingredients = next)
-                                        })
-                                    }.padding(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = checked, onCheckedChange = null)
-                                Text(label)
-                            }
-                        }
+                options.forEach { (key, label) ->
+                    val checked = key in selected
+                    Row(
+                        Modifier.widthIn(min = 200.dp, max = 280.dp).fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(value = checked, role = Role.Checkbox) { checkedNow ->
+                                val next = if (checkedNow) selected + key else selected - key
+                                onChange(when (current) {
+                                    FilterGroup.TAGS -> filters.copy(tags = next)
+                                    FilterGroup.DIFFICULTIES -> filters.copy(difficulties = next)
+                                    FilterGroup.INGREDIENTS -> filters.copy(ingredients = next)
+                                })
+                            }.padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null)
+                        Text(label)
                     }
                 }
             }
