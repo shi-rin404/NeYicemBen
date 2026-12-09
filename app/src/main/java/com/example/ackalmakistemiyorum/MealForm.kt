@@ -1,5 +1,9 @@
 package com.example.ackalmakistemiyorum
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -7,6 +11,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -23,6 +33,45 @@ internal fun MealForm(
     var ingredients by rememberSaveable { mutableStateOf(initialDraft?.ingredients?.joinToString("\n").orEmpty()) }
     var recipe by rememberSaveable { mutableStateOf(initialDraft?.recipe.orEmpty()) }
     var submitted by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val view = LocalView.current
+    val speech = remember(context) { TurkishSpeechInput(context) }
+    var pendingSpeech by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val microphonePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val start = pendingSpeech
+        pendingSpeech = null
+        if (start != null) {
+            if (granted) start()
+            else speech.showError("Mikrofon izni verilmedi. İstersen klavyeyle devam edebilirsin.")
+        }
+    }
+
+    DisposableEffect(speech, view) {
+        val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) speech.cancel()
+        }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            speech.cancel()
+        }
+    }
+
+    fun requestSpeech(onText: (String) -> Unit) {
+        if (speech.listening || pendingSpeech != null || saving) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            speech.start(onText)
+        } else {
+            pendingSpeech = { speech.start(onText) }
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     val nameMissing = submitted && name.isBlank()
     val field = Modifier.fillMaxWidth()
 
@@ -38,6 +87,17 @@ internal fun MealForm(
             isError = nameMissing,
             supportingText = if (nameMissing) ({ Text("Yemek adı zorunlu.") }) else null
         )
+        TextButton(
+            enabled = !saving && pendingSpeech == null,
+            onClick = {
+                if (speech.listening) speech.cancel() else requestSpeech { name = it }
+            }
+        ) {
+            Text(if (speech.listening) "Dinleniyor… İptal et" else "Yemek adını sesle yaz")
+        }
+        speech.error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
+        }
         OutlinedTextField(
             tags, { tags = it }, field,
             enabled = !saving,
@@ -71,7 +131,7 @@ internal fun MealForm(
             Text("Yemek kaydedilemedi. Tekrar dene.", color = MaterialTheme.colorScheme.error)
         }
         Button(
-            enabled = !saving,
+            enabled = !saving && !speech.listening && pendingSpeech == null,
             modifier = field,
             onClick = {
                 submitted = true
