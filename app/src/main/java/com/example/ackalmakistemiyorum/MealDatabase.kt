@@ -44,19 +44,30 @@ class MealDatabase(context: Context) :
         error("Missing meals database migration from $oldVersion to $newVersion")
     }
 
-    fun add(draft: MealDraft) {
+    fun save(draft: MealDraft, mealId: Long? = null) {
         val name = draft.name.trim()
         require(name.isNotEmpty())
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val id = db.insertOrThrow("Meals", null, ContentValues().apply {
+            val values = ContentValues().apply {
                 put("name", name)
                 put("difficulty", draft.difficulty.name)
                 put("recipe", draft.recipe.trim())
-            })
+            }
+            val id = if (mealId == null) {
+                db.insertOrThrow("Meals", null, values)
+            } else {
+                val args = arrayOf(mealId.toString())
+                if (db.update("Meals", values, "id = ?", args) != 1) {
+                    throw android.database.SQLException("Meal no longer exists")
+                }
+                for (kind in Vocabulary.entries) db.delete(kind.link, "meal_id = ?", args)
+                mealId
+            }
             linkNames(db, id, Vocabulary.TAGS, draft.tags)
             linkNames(db, id, Vocabulary.INGREDIENTS, draft.ingredients)
+            if (mealId != null) removeUnusedNames(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -68,17 +79,21 @@ class MealDatabase(context: Context) :
         db.beginTransaction()
         try {
             db.delete("Meals", "id = ?", arrayOf(mealId.toString()))
-            for (kind in Vocabulary.entries) {
-                db.execSQL("""
-                    DELETE FROM ${kind.table}
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM ${kind.link} WHERE ${kind.key} = ${kind.table}.id
-                    )
-                """.trimIndent())
-            }
+            removeUnusedNames(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+        }
+    }
+
+    private fun removeUnusedNames(db: SQLiteDatabase) {
+        for (kind in Vocabulary.entries) {
+            db.execSQL("""
+                DELETE FROM ${kind.table}
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM ${kind.link} WHERE ${kind.key} = ${kind.table}.id
+                )
+            """.trimIndent())
         }
     }
 

@@ -23,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { LIBRARY, ADD, DETAIL, SETTINGS }
+private enum class Screen { LIBRARY, ADD, EDIT, DETAIL, SETTINGS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,13 +69,13 @@ fun MealLibrary(
         screen = Screen.DETAIL
     }
 
-    fun save(draft: MealDraft) {
+    fun save(draft: MealDraft, mealId: Long? = null) {
         if (saving) return
         saveError = false
         saving = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { database.add(draft) }
+                withContext(Dispatchers.IO) { database.save(draft, mealId) }
                 reload++
                 screen = Screen.LIBRARY
             } catch (_: SQLException) {
@@ -174,6 +174,7 @@ fun MealLibrary(
                         Text(when (screen) {
                             Screen.LIBRARY -> "Ne Yicem?"
                             Screen.ADD -> "Yemek ekle"
+                            Screen.EDIT -> "Yemeği düzenle"
                             Screen.DETAIL -> "Yemek detayı"
                             Screen.SETTINGS -> "Ayarlar"
                         })
@@ -226,12 +227,30 @@ fun MealLibrary(
                             selectedIngredients = arrayListOf()
                         }) { Text("Filtreleri temizle") }
                     }
-                    else -> MealList(visibleMeals, body, ::openMeal) { meal ->
-                        deleteError = false
-                        deleteId = meal.id
+                    else -> MealList(
+                        visibleMeals, body, ::openMeal,
+                        onRequestEdit = { meal ->
+                            saveError = false
+                            selectedId = meal.id
+                            screen = Screen.EDIT
+                        },
+                        onRequestDelete = { meal ->
+                            deleteError = false
+                            deleteId = meal.id
+                        }
+                    )
+                }
+                Screen.ADD -> MealForm(body, saving, saveError) { save(it) }
+                Screen.EDIT -> {
+                    val meal = meals.firstOrNull { it.id == selectedId }
+                    when {
+                        loading -> LibraryMessage(body) { CircularProgressIndicator() }
+                        meal != null -> MealForm(body, saving, saveError, meal.draft) {
+                            save(it, meal.id)
+                        }
+                        else -> LibraryMessage(body) { Text("Yemek yüklenemedi.") }
                     }
                 }
-                Screen.ADD -> MealForm(body, saving, saveError, ::save)
                 Screen.DETAIL -> {
                     val meal = meals.firstOrNull { it.id == selectedId }
                     when {
@@ -301,6 +320,7 @@ private fun MealList(
     meals: List<Meal>,
     modifier: Modifier,
     onMealClick: (Meal) -> Unit,
+    onRequestEdit: (Meal) -> Unit,
     onRequestDelete: (Meal) -> Unit
 ) {
     LazyColumn(
@@ -331,6 +351,13 @@ private fun MealList(
                     }
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Düzenle") },
+                        onClick = {
+                            menuOpen = false
+                            onRequestEdit(meal)
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Sil") },
                         onClick = {

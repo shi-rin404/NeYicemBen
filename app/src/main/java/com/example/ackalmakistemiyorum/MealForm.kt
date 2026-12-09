@@ -11,13 +11,17 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun MealForm(
-    modifier: Modifier, saving: Boolean, saveError: Boolean, onSave: (MealDraft) -> Unit
+    modifier: Modifier,
+    saving: Boolean,
+    saveError: Boolean,
+    initialDraft: MealDraft? = null,
+    onSave: (MealDraft) -> Unit
 ) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var tags by rememberSaveable { mutableStateOf("") }
-    var difficulty by rememberSaveable { mutableStateOf(Difficulty.EASY) }
-    var ingredients by rememberSaveable { mutableStateOf("") }
-    var recipe by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(initialDraft?.name.orEmpty()) }
+    var tags by rememberSaveable { mutableStateOf(initialDraft?.tags?.joinToString(", ").orEmpty()) }
+    var difficulty by rememberSaveable { mutableStateOf(initialDraft?.difficulty ?: Difficulty.EASY) }
+    var ingredients by rememberSaveable { mutableStateOf(initialDraft?.ingredients?.joinToString("\n").orEmpty()) }
+    var recipe by rememberSaveable { mutableStateOf(initialDraft?.recipe.orEmpty()) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     val nameMissing = submitted && name.isBlank()
     val field = Modifier.fillMaxWidth()
@@ -76,7 +80,11 @@ internal fun MealForm(
                 }
             }
         ) {
-            Text(if (saving) "Kaydediliyor…" else "Ekle")
+            Text(when {
+                saving -> "Kaydediliyor…"
+                initialDraft != null -> "Kaydet"
+                else -> "Ekle"
+            })
         }
     }
 }
