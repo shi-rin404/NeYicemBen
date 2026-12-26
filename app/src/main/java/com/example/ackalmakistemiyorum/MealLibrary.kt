@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -301,6 +302,22 @@ fun MealLibrary(
                             "Yemeklerin bu cihazda saklanır. Kütüphaneni internet bağlantısı olmadan kullanabilirsin.",
                             modifier = Modifier.padding(top = 8.dp)
                         )
+                        val uriHandler = LocalUriHandler.current
+                        val policyUrl = "https://shi-rin404.github.io/neyicem-privacy/"
+                        var linkFailed by remember { mutableStateOf(false) }
+                        TextButton(onClick = {
+                            linkFailed = try {
+                                uriHandler.openUri(policyUrl)
+                                false
+                            } catch (_: IllegalArgumentException) {
+                                true
+                            }
+                        }) {
+                            Text("Gizlilik politikası")
+                        }
+                        if (linkFailed) {
+                            Text("Bağlantı açılamadı. Tarayıcı adresi: $policyUrl")
+                        }
                     }
                 }
             }
