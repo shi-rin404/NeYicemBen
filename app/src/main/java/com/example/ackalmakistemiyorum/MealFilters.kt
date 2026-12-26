@@ -19,7 +19,7 @@ internal data class MealFilters(
     fun matches(meal: Meal): Boolean = with(meal.draft) {
         (difficulties.isEmpty() || difficulty.name in difficulties) &&
             this.tags.containsAll(this@MealFilters.tags) &&
-            this.ingredients.containsAll(this@MealFilters.ingredients)
+            this.ingredients.map { ingredient(it).name }.containsAll(this@MealFilters.ingredients.map { ingredient(it).name })
     }
 }
 
@@ -37,7 +37,7 @@ internal fun FilterMenu(
     var expanded by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<FilterGroup?>(null) }
     val tags = remember(meals) { meals.flatMap { it.draft.tags }.distinct().sorted() }
-    val ingredients = remember(meals) { meals.flatMap { it.draft.ingredients }.distinct().sorted() }
+    val ingredients = remember(meals) { meals.flatMap { it.draft.ingredients }.map { ingredient(it).name }.distinct().sorted() }
 
     Box {
         BadgedBox(badge = {
