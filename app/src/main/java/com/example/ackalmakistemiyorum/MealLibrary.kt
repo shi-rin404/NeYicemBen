@@ -23,7 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { LIBRARY, ADD, EDIT, DETAIL, SETTINGS }
+private enum class Screen { LIBRARY, ADD, EDIT, DETAIL, SETTINGS, PANTRY }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,6 +33,13 @@ fun MealLibrary(
     onBlackThemeChange: (Boolean) -> Unit
 ) {
     var screen by rememberSaveable { mutableStateOf(Screen.LIBRARY) }
+    var pantry by rememberSaveable { mutableStateOf("") }
+    var level by rememberSaveable { mutableStateOf<Difficulty?>(null) }
+    var fromPantry by rememberSaveable { mutableStateOf(false) }
+    fun goBack() {
+        screen = if (screen == Screen.DETAIL && fromPantry) Screen.PANTRY else Screen.LIBRARY
+        fromPantry = false
+    }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
     var meals by remember { mutableStateOf<List<Meal>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -130,7 +137,7 @@ fun MealLibrary(
     }
 
     BackHandler(screen != Screen.LIBRARY && !drawer.isOpen) {
-        if (!saving) screen = Screen.LIBRARY
+        if (!saving) goBack()
     }
 
     ModalNavigationDrawer(
@@ -176,6 +183,7 @@ fun MealLibrary(
                             Screen.ADD -> "Yemek ekle"
                             Screen.EDIT -> "Yemeği düzenle"
                             Screen.DETAIL -> "Yemek detayı"
+                            Screen.PANTRY -> "Dolabım"
                             Screen.SETTINGS -> "Ayarlar"
                         })
                     },
@@ -184,12 +192,15 @@ fun MealLibrary(
                             ToolbarAction("☰", "Menü") { scope.launch { drawer.open() } }
                         } else {
                             ToolbarAction("‹", "Geri", enabled = !saving) {
-                                screen = Screen.LIBRARY
+                                goBack()
                             }
                         }
                     },
                     actions = {
                         if (screen == Screen.LIBRARY) {
+                            TextButton(onClick = { screen = Screen.PANTRY }, enabled = !loading && !loadFailed) {
+                                Text("Dolabım")
+                            }
                             FilterMenu(meals, filters, enabled = !loading && !loadFailed) { updated ->
                                 selectedTags = ArrayList(updated.tags)
                                 selectedDifficulties = ArrayList(updated.difficulties)
@@ -239,6 +250,12 @@ fun MealLibrary(
                             deleteId = meal.id
                         }
                     )
+                }
+                Screen.PANTRY -> PantryScreen(
+                    body, meals, pantry, { pantry = it }, level, { level = it }
+                ) {
+                    fromPantry = true
+                    openMeal(it)
                 }
                 Screen.ADD -> MealForm(body, saving, saveError) { save(it) }
                 Screen.EDIT -> {
@@ -344,6 +361,8 @@ private fun MealList(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(draft.name, style = MaterialTheme.typography.titleLarge)
+                        val nutrition = remember(draft.ingredients) { estimate(draft.ingredients) }
+                        if (nutrition.counted > 0) Text(nutrition.summary, color = MaterialTheme.colorScheme.primary)
                         Text(
                             (listOf(draft.difficulty.label) + draft.tags).joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium
@@ -384,6 +403,7 @@ private fun MealDetail(meal: Meal, modifier: Modifier) {
             Text(draft.tags.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
         }
         if (draft.ingredients.isNotEmpty()) {
+            NutritionPanel(draft.ingredients)
             Text("Malzemeler", style = MaterialTheme.typography.titleLarge)
             Text(draft.ingredients.joinToString("\n") { "• $it" })
         }
