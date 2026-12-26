@@ -1,101 +1,139 @@
 package com.example.ackalmakistemiyorum
 
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.zip.ZipInputStream
 
-internal class TurkishSpeechInput(private val context: Context) {
+private const val MODEL = "vosk-model-small-tr-0.3"
+private const val RATE = 16000
+private val audioWorker = Executors.newSingleThreadExecutor()
+
+// Reuse the native model between sessions.
+private var cachedModel: Model? = null
+@Synchronized
+internal fun loadModel(context: Context): Model {
+    cachedModel?.let { return it }
+    val root = context.noBackupFilesDir
+    val target = File(root, MODEL)
+    if (!target.exists()) {
+        val staging = File(root, "$MODEL.tmp").apply { mkdirs() }
+        ZipInputStream(context.assets.open("$MODEL.zip")).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) continue
+                val file = File(staging, entry.name.removePrefix("$MODEL/"))
+                check(file.canonicalPath.startsWith(staging.canonicalPath + File.separator))
+                file.parentFile?.mkdirs()
+                file.outputStream().use { zip.copyTo(it) }
+            }
+        }
+        check(staging.renameTo(target))
+    }
+    return Model(target.absolutePath).also { cachedModel = it }
+}
+
+internal class TurkishSpeechInput(context: Context) {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var session = 0
+    @Volatile private var stopping = false
     var listening by mutableStateOf(false)
+        private set
+    var status by mutableStateOf("")
         private set
     var error by mutableStateOf<String?>(null)
         private set
 
-    private var recognizer: SpeechRecognizer? = null
-
-    fun showError(message: String) {
-        error = message
-    }
+    fun showError(message: String) { error = message }
 
     fun start(onText: (String) -> Unit) {
         if (listening) return
+        val id = ++session
+        stopping = false
+        listening = true
         error = null
-
-        try {
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                error = "Bu cihazda konuşma tanıma hizmeti bulunamadı."
-                return
+        status = "Türkçe model hazırlanıyor… Dinleme başlayınca konuş."
+        fun update(block: () -> Unit) {
+            main.post { if (session == id) block() }
+        }
+        audioWorker.execute {
+            var heard = false
+            fun result(json: String) {
+                val text = JSONObject(json).optString("text").trim()
+                if (text.isNotBlank()) {
+                    heard = true
+                    update { onText(text) }
+                }
             }
-            val session = SpeechRecognizer.createSpeechRecognizer(context)
-            recognizer = session
-            session.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-                override fun onResults(results: Bundle?) {
-                    if (recognizer !== session) return
-                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull { it.isNotBlank() }?.trim()
-                    release()
-                    if (text == null) {
-                        error = "Söylediklerin anlaşılamadı. Tekrar dene."
-                    } else {
-                        onText(text)
+            try {
+                val model = loadModel(app)
+                if (id != session || stopping) return@execute
+                Recognizer(model, RATE.toFloat()).use { decoder ->
+                    record(id, decoder, ::result) { partial ->
+                        update { if (!stopping) status = partial.ifEmpty { "Dinleniyor…" } }
                     }
+                    if (id == session) result(decoder.finalResult)
                 }
-
-                override fun onError(errorCode: Int) {
-                    if (recognizer !== session) return
-                    release()
-                    error = when (errorCode) {
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                            "Sesli giriş için mikrofon izni gerekiyor."
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                            "Konuşma algılanamadı. Tekrar dene."
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-                        SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
-                            "Konuşma tanıma hizmetine ulaşılamadı. Bağlantını kontrol et."
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-                            "Konuşma tanıma hizmetinde Türkçe kullanılamıyor."
-                        else -> "Sesli giriş tamamlanamadı. Tekrar dene."
-                    }
-                }
-            })
-            listening = true
-            session.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            })
-        } catch (_: SecurityException) {
-            release()
-            error = "Sesli giriş için mikrofon izni gerekiyor."
-        } catch (_: RuntimeException) {
-            release()
-            error = "Konuşma tanıma hizmeti başlatılamadı."
+                if (!heard) update { error = "Konuşma algılanmadı. Tekrar deneyebilirsin." }
+            } catch (e: Exception) {
+                android.util.Log.e("OfflineSpeech", "Dikte başlatılamadı", e)
+                update { error = "Model veya mikrofon açılamadı. Depolama alanını ve izni kontrol et." }
+            } catch (e: LinkageError) {
+                update { error = "Bu cihazda çevrimdışı ses motoru yüklenemedi." }
+            } finally {
+                update { listening = false; status = "" }
+            }
         }
     }
 
-    fun cancel() {
-        release()
-        error = null
+    @SuppressLint("MissingPermission") // MealForm requests RECORD_AUDIO before start.
+    private fun record(id: Int, decoder: Recognizer, result: (String) -> Unit, partial: (String) -> Unit) {
+        val channel = AudioFormat.CHANNEL_IN_MONO
+        val format = AudioFormat.ENCODING_PCM_16BIT
+        val minimum = AudioRecord.getMinBufferSize(RATE, channel, format)
+        check(minimum > 0)
+        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, channel, format,
+            maxOf(minimum, RATE * 2))
+        try {
+            if (id != session || stopping) return
+            mic.startRecording()
+            check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            partial("")
+            val buffer = ShortArray(RATE / 10)
+            while (id == session && !stopping) {
+                val count = mic.read(buffer, 0, buffer.size)
+                check(count > 0)
+                if (decoder.acceptWaveForm(buffer, count)) {
+                    result(decoder.result)
+                    partial("")
+                } else partial(JSONObject(decoder.partialResult).optString("partial"))
+            }
+        } finally {
+            mic.release()
+        }
     }
 
-    private fun release() {
-        val session = recognizer
-        recognizer = null
+    fun stop() {
+        stopping = true
+        status = "Son sözcükler işleniyor…"
+    }
+
+    fun cancel() {
+        session++
         listening = false
-        session?.destroy()
+        status = ""
     }
 }

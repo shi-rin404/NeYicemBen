@@ -19,7 +19,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.compose.ui.unit.dp
 
-private enum class SpeechField { NAME, RECIPE }
+private enum class SpeechField { NAME, RECIPE, PLAN }
 
 @Composable
 internal fun MealForm(
@@ -34,6 +34,8 @@ internal fun MealForm(
     var difficulty by rememberSaveable { mutableStateOf(initialDraft?.difficulty ?: Difficulty.EASY) }
     var ingredients by rememberSaveable { mutableStateOf(initialDraft?.ingredients?.joinToString("\n").orEmpty()) }
     var recipe by rememberSaveable { mutableStateOf(initialDraft?.recipe.orEmpty()) }
+    var plan by rememberSaveable { mutableStateOf("") }
+    val intent = remember(plan) { parseRecipe(plan) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val view = LocalView.current
@@ -84,6 +86,40 @@ internal fun MealForm(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         OutlinedTextField(
+            plan, { plan = it }, field, enabled = !saving,
+            label = { Text("Yemek planını anlat") },
+            placeholder = { Text("Yarın akşam tavuklu pilav yapayım, domates de var") }
+        )
+        SpeechFieldButton(
+            label = "Planı sesle anlat",
+            listening = speech.listening && speechField == SpeechField.PLAN,
+            enabled = !saving && pendingSpeech == null &&
+                (!speech.listening || speechField == SpeechField.PLAN),
+            error = speech.error.takeIf { speechField == SpeechField.PLAN },
+            status = speech.status
+        ) {
+            if (speech.listening) speech.stop()
+            else requestSpeech(SpeechField.PLAN) { plan = "$plan $it".trim() }
+        }
+        if (plan.isNotBlank()) {
+            Card(field) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(intent.dish ?: "Yemek adı bulunamadı", style = MaterialTheme.typography.titleMedium)
+                    Text("Öğün: ${intent.meal ?: "—"}   ·   Zaman: ${intent.time ?: "—"}")
+                    Text("Malzemeler: " + intent.ingredients.joinToString().ifBlank { "—" })
+                    TextButton(enabled = !saving && !speech.listening, onClick = {
+                        if (name.isBlank()) name = intent.dish.orEmpty()
+                        tags = (splitNames(tags) + listOfNotNull(intent.meal, intent.time))
+                            .distinctBy(::normalized).joinToString()
+                        val existing = ingredientLines(ingredients)
+                        val keys = existing.map { ingredient(it).name }
+                        ingredients = (existing + intent.ingredients.filterNot { it in keys }).joinToString("\n")
+                        plan = ""
+                    }) { Text("Forma ekle · mevcut adı koru") }
+                }
+            }
+        }
+        OutlinedTextField(
             name, { name = it }, field,
             enabled = !saving,
             label = { Text("İsim *") },
@@ -96,16 +132,20 @@ internal fun MealForm(
             listening = speech.listening && speechField == SpeechField.NAME,
             enabled = !saving && pendingSpeech == null &&
                 (!speech.listening || speechField == SpeechField.NAME),
+            status = speech.status,
             error = speech.error.takeIf { speechField == SpeechField.NAME }
         ) {
-            if (speech.listening) speech.cancel()
-            else requestSpeech(SpeechField.NAME) { name = it }
+            if (speech.listening) speech.stop()
+            else requestSpeech(SpeechField.NAME) {
+                name = it
+                speech.stop()
+            }
         }
         OutlinedTextField(
             tags, { tags = it }, field,
             enabled = !saving,
             label = { Text("Etiketler") },
-            supportingText = { Text("Virgülle ayır") }
+            supportingText = { Text("Örnek etiketler: Yurt, Tek tava, Kahvaltı") }
         )
         Text("Zorluk", style = MaterialTheme.typography.labelLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -122,24 +162,27 @@ internal fun MealForm(
             ingredients, { ingredients = it }, field,
             enabled = !saving,
             label = { Text("Malzemeler") },
-            supportingText = { Text("Virgülle veya yeni satırla ayır") }
+            supportingText = { Text("Her satıra bir malzeme yaz. Örnek: 100 g pirinç, 2 adet yumurta") }
         )
+        if (ingredients.isNotBlank()) NutritionPanel(ingredientLines(ingredients))
         OutlinedTextField(
             recipe, { recipe = it }, field,
             enabled = !saving,
             label = { Text("Tarif") },
+            supportingText = { Text("Nokta, virgül, ünlem veya soru işareti diyebilirsin.") },
             minLines = 3
         )
         SpeechFieldButton(
-            label = "Tarifi sesle yaz",
+            label = "Sürekli dikte · sesle yaz",
             listening = speech.listening && speechField == SpeechField.RECIPE,
             enabled = !saving && pendingSpeech == null &&
                 (!speech.listening || speechField == SpeechField.RECIPE),
+            status = speech.status,
             error = speech.error.takeIf { speechField == SpeechField.RECIPE }
         ) {
-            if (speech.listening) speech.cancel()
+            if (speech.listening) speech.stop()
             else requestSpeech(SpeechField.RECIPE) { transcript ->
-                recipe = if (recipe.isBlank()) transcript else "${recipe.trimEnd()}\n$transcript"
+                recipe = "${recipe.trimEnd()} ${dictate(transcript)}".trim()
             }
         }
         if (saveError) {
@@ -151,7 +194,7 @@ internal fun MealForm(
             onClick = {
                 submitted = true
                 if (name.isNotBlank()) {
-                    onSave(MealDraft(name, difficulty, recipe, splitNames(tags), splitNames(ingredients)))
+                    onSave(MealDraft(name, difficulty, recipe, splitNames(tags), ingredientLines(ingredients)))
                 }
             }
         ) {
@@ -170,11 +213,13 @@ private fun SpeechFieldButton(
     listening: Boolean,
     enabled: Boolean,
     error: String?,
+    status: String,
     onClick: () -> Unit
 ) {
     TextButton(onClick = onClick, enabled = enabled) {
-        Text(if (listening) "Dinleniyor… İptal et" else label)
+        Text(if (listening) "Dikteyi bitir" else label)
     }
+    if (listening) Text(status, color = MaterialTheme.colorScheme.primary)
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
